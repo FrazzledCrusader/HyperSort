@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="cs">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hyper-Sort</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --accent-left: #00ffff;
+            /* Cyan */
+            --accent-right: #ff00ff;
+            /* Magenta */
+            --text-color: #ffffff;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            touch-action: none;
+            /* Prevent browser scroll/zoom */
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #score-display {
+            position: absolute;
+            top: 15%;
+            font-size: 10rem;
+            font-weight: 900;
+            color: rgba(255, 255, 255, 0.05);
+            z-index: -1;
+            transition: transform 0.1s ease-out;
+        }
+
+        /* Sorting Indicators */
+        .side-indicator {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 50px;
+            height: 100px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            opacity: 0.3;
+            transition: opacity 0.3s;
+        }
+
+        .side-left {
+            left: 20px;
+            border: 2px solid var(--accent-left);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--accent-left);
+            width: 60px;
+            height: 60px;
+            /* Circle Outline */
+        }
+
+        .side-right {
+            right: 20px;
+            background-color: var(--accent-right);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--accent-right);
+            width: 60px;
+            height: 60px;
+            /* Filled Circle */
+        }
+
+        #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            /* Hidden by default */
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(5px);
+            z-index: 100;
+        }
+
+        h1 {
+            color: var(--text-color);
+            font-size: 3rem;
+            margin-bottom: 0.5rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            text-align: center;
+        }
+
+        p {
+            color: #aaa;
+            font-size: 1.2rem;
+            margin-bottom: 2rem;
+        }
+
+        button {
+            background: linear-gradient(45deg, var(--accent-left), var(--accent-right));
+            border: none;
+            padding: 15px 40px;
+            color: white;
+            font-size: 1.5rem;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        button:active {
+            transform: scale(0.95);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+        }
+
+        #tutorial {
+            position: absolute;
+            bottom: 20%;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            pointer-events: none;
+            font-size: 1rem;
+            animation: fadeOut 3s forwards 2s;
+        }
+
+        @keyframes fadeOut {
+            to {
+                opacity: 0;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="ui-layer">
+        <div id="score-display">0</div>
+        <div class="side-indicator side-left"></div>
+        <div class="side-indicator side-right"></div>
+        <div id="tutorial">← Outline | Filled →</div>
+    </div>
+
+    <div id="game-over-screen">
+        <h1>Game Over</h1>
+        <p>Skóre: <span id="final-score">0</span></p>
+        <button id="restart-btn">Zkusit znovu</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // --- Setup ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score-display');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreSpan = document.getElementById('final-score');
+        const restartBtn = document.getElementById('restart-btn');
+
+        let width, height;
+        let animationId;
+        let lastTime = 0;
+
+        // --- Game State ---
+        const state = {
+            objects: [],
+            particles: [],
+            score: 0,
+            gameOver: false,
+            baseSpeed: 2, // Base falling speed
+            spawnRate: 1500, // ms
+            lastSpawnTime: 0,
+            draggedObject: null,
+            dragOffset: { x: 0, y: 0 },
+            shakeIntensity: 0,
+            difficultyMultiplier: 1
+        };
+
+        // --- Constants ---
+        const COLORS = {
+            left: '#00ffff', // Cyan
+            right: '#ff00ff', // Magenta
+            bg: '#121212'
+        };
+        const RADIUS = 35; // Object radius
+
+        // --- Resize ---
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Classes ---
+        class GameObj {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type; // 0 = Left (Hollow), 1 = Right (Filled)
+                this.radius = RADIUS;
+                this.vx = 0;
+                this.vy = state.baseSpeed * state.difficultyMultiplier;
+                this.isHeld = false;
+                this.scale = 0; // Spawn animation
+                this.markedForDeletion = false;
+
+                // Drag physics
+                this.lastX = x;
+                this.lastY = y;
+            }
+
+            update(dt) {
+                // Spawn animation
+                if (this.scale < 1) {
+                    this.scale += 5 * dt;
+                    if (this.scale > 1) this.scale = 1;
+                }
+
+                if (this.isHeld) {
+                    // Update velocity based on movement for "throw" feel
+                    // Simple moving average for smoothness or raw delta
+                    this.vx = (this.x - this.lastX) / (dt * 60) * 0.8; // Dampen slightly
+                    this.vy = (this.y - this.lastY) / (dt * 60) * 0.8;
+
+                    this.lastX = this.x;
+                    this.lastY = this.y;
+                } else {
+                    // Gravity / Constant Fall
+                    // If thrown, retain velocity but add gravity back slowly or just friction?
+                    // Let's make it simple: constant fall speed unless thrown
+                    if (Math.abs(this.vx) > 0.5 || Math.abs(this.vy) > state.baseSpeed * 2) {
+                        // Flying state (thrown)
+                        this.x += this.vx * (dt * 60);
+                        this.y += this.vy * (dt * 60);
+                        // Add slight gravity/friction
+                        this.vy += 0.2 * (dt * 60);
+                    } else {
+                        // Falling state
+                        this.y += (state.baseSpeed * state.difficultyMultiplier) * (dt * 60);
+                        // Dampen X movement if falling naturally
+                        this.x += this.vx * (dt * 60);
+                        this.vx *= 0.9;
+                    }
+                }
+
+                // Check Bounds
+                // Left Wall (Type 0 Zone)
+                if (this.x < -this.radius) {
+                    this.checkSort(0);
+                }
+                // Right Wall (Type 1 Zone)
+                if (this.x > width + this.radius) {
+                    this.checkSort(1);
+                }
+                // Bottom (Fail)
+                if (this.y > height + this.radius) {
+                    gameOver();
+                }
+            }
+
+            checkSort(side) {
+                this.markedForDeletion = true;
+                if (this.type === side) {
+                    // Correct!
+                    addScore();
+                    createParticles(this.x, this.y, side === 0 ? COLORS.left : COLORS.right);
+                    flashScreen(side === 0 ? COLORS.left : COLORS.right);
+                } else {
+                    // Wrong side!
+                    gameOver();
+                }
+            }
+
+            draw(ctx) {
+                const s = this.scale;
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.scale(s, s);
+
+                ctx.lineWidth = 4;
+
+                if (this.type === 0) {
+                    // Left: Hollow Cyan Circle
+                    ctx.strokeStyle = COLORS.left;
+                    ctx.shadowColor = COLORS.left;
+                    ctx.shadowBlur = 10;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                    ctx.stroke();
+                } else {
+                    // Right: Filled Magenta Circle
+                    ctx.fillStyle = COLORS.right;
+                    ctx.shadowColor = COLORS.right;
+                    ctx.shadowBlur = 15;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Add a subtle border for contrast
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 5 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.02;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= this.decay;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- Logic ---
+
+        function init() {
+            state.objects = [];
+            state.particles = [];
+            state.score = 0;
+            state.gameOver = false;
+            state.difficultyMultiplier = 1;
+            state.baseSpeed = height / 300; // Relative to screen height
+            state.spawnRate = 1200;
+            scoreDisplay.textContent = '0';
+            gameOverScreen.style.display = 'none';
+            lastTime = performance.now();
+
+            // Loop
+            if (animationId) cancelAnimationFrame(animationId);
+            requestAnimationFrame(loop);
+        }
+
+        function spawn() {
+            const type = Math.random() < 0.5 ? 0 : 1;
+            const x = Math.random() * (width - 100) + 50; // Random X within bounds
+            const y = -60; // Just above screen
+            state.objects.push(new GameObj(x, y, type));
+        }
+
+        function addScore() {
+            state.score++;
+            scoreDisplay.textContent = state.score;
+            scoreDisplay.style.transform = 'translate(-50%) scale(1.2)';
+            setTimeout(() => scoreDisplay.style.transform = 'translateX(-50%) scale(1)', 100);
+
+            // Progression
+            if (state.score % 5 === 0) {
+                state.difficultyMultiplier += 0.1;
+                state.spawnRate = Math.max(400, state.spawnRate - 80);
+            }
+
+            // Haptic
+            if (navigator.vibrate) navigator.vibrate(15);
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                state.particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function flashScreen(color) {
+            // Visualize success
+            // Draw a quick rect in the loop or manipulate DOM? DOM is easier for overlay
+            // But let's use canvas context to keep it in sync
+            state.flashColor = color;
+            state.flashAlpha = 0.2;
+        }
+
+        function gameOver() {
+            if (state.gameOver) return;
+            state.gameOver = true;
+            if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
+
+            // Show UI
+            finalScoreSpan.textContent = state.score;
+            gameOverScreen.style.display = 'flex';
+        }
+
+        // --- Input Handling ---
+
+        function getPointerPos(e) {
+            return {
+                x: e.touches ? e.touches[0].clientX : e.clientX,
+                y: e.touches ? e.touches[0].clientY : e.clientY
+            };
+        }
+
+        canvas.addEventListener('pointerdown', e => {
+            if (state.gameOver) return;
+            e.preventDefault();
+            const { x, y } = { x: e.clientX, y: e.clientY }; // Pointer events use clientX/Y directly
+
+            // Check if hitting an object
+            // Iterate backwards to grab top objects first
+            for (let i = state.objects.length - 1; i >= 0; i--) {
+                const obj = state.objects[i];
+                const dx = x - obj.x;
+                const dy = y - obj.y;
+                if (dx * dx + dy * dy < (obj.radius + 20) ** 2) { // 20px buffer
+                    state.draggedObject = obj;
+                    obj.isHeld = true;
+                    // Keep offset to avoid snapping center to finger
+                    state.dragOffset.x = obj.x - x;
+                    state.dragOffset.y = obj.y - y;
+
+                    // Stop velocity when grabbed
+                    obj.vx = 0;
+                    obj.vy = 0;
+                    break;
+                }
+            }
+        });
+
+        window.addEventListener('pointermove', e => {
+            if (!state.draggedObject) return;
+            e.preventDefault();
+            const x = e.clientX;
+            const y = e.clientY;
+
+            state.draggedObject.x = x + state.dragOffset.x;
+            state.draggedObject.y = y + state.dragOffset.y;
+        });
+
+        window.addEventListener('pointerup', e => {
+            if (state.draggedObject) {
+                state.draggedObject.isHeld = false;
+                state.draggedObject = null;
+            }
+        });
+
+        // --- Main Loop ---
+
+        function loop(timestamp) {
+            const dt = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+
+            if (state.gameOver) return;
+
+            // Clear
+            ctx.fillStyle = COLORS.bg;
+            ctx.fillRect(0, 0, width, height);
+
+            // Screen Shake
+            if (state.shakeIntensity > 0) {
+                ctx.save();
+                const dx = (Math.random() - 0.5) * state.shakeIntensity;
+                const dy = (Math.random() - 0.5) * state.shakeIntensity;
+                ctx.translate(dx, dy);
+                state.shakeIntensity *= 0.9;
+                if (state.shakeIntensity < 0.5) state.shakeIntensity = 0;
+            }
+
+            // Flash effect
+            if (state.flashAlpha > 0) {
+                ctx.fillStyle = state.flashColor;
+                ctx.globalAlpha = state.flashAlpha;
+                ctx.fillRect(0, 0, width, height);
+                ctx.globalAlpha = 1.0;
+                state.flashAlpha -= 2 * dt;
+            }
+
+            // Separation Line (Visual Guide)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(width / 2, 0);
+            ctx.lineTo(width / 2, height);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Spawn Logic
+            if (timestamp - state.lastSpawnTime > state.spawnRate) {
+                spawn();
+                state.lastSpawnTime = timestamp;
+            }
+
+            // Update & Draw Objects
+            for (let i = state.objects.length - 1; i >= 0; i--) {
+                const obj = state.objects[i];
+                obj.update(dt);
+                obj.draw(ctx);
+
+                if (obj.markedForDeletion) {
+                    state.objects.splice(i, 1);
+                    state.shakeIntensity = 10; // Shake on successful sort
+                }
+            }
+
+            // Update & Draw Particles
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                p.update();
+                p.draw(ctx);
+                if (p.life <= 0) state.particles.splice(i, 1);
+            }
+
+            if (state.shakeIntensity > 0) ctx.restore();
+
+            animationId = requestAnimationFrame(loop);
+        }
+
+        // --- Start ---
+        restartBtn.addEventListener('click', init);
+
+        // Prevent default touch behaviors (pull-to-refresh etc)
+        document.body.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+
+        init();
+
+    </script>
+</body>
+
+</html>
